@@ -350,6 +350,7 @@ add_executable(kfc_tests
   server/tests/unit/test_http_api.cpp
   server/tests/unit/test_auth_token_store.cpp
   server/tests/unit/test_client_ip.cpp
+  server/tests/unit/test_disconnect_watch.cpp
   server/tests/unit/test_rate_limiter.cpp
   server/tests/unit/test_metrics.cpp
   server/tests/integration/test_websocket_end_to_end.cpp

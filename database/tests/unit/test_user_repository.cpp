@@ -313,3 +313,14 @@ TEST(UserRepositoryTest, RecordGameShowsUpForBothPlayersNewestFirst) {
     ASSERT_EQ(bob_games.size(), 1u);
     EXPECT_EQ(bob_games[0].white_username, "alice");
 }
+
+TEST(UserRepositoryTest, AUsernameDifferingOnlyInCaseCannotBeRegistered) {
+    UserRepository repo(fresh_db_path());
+    repo.authenticate("Alice", "hunter2");
+
+    UserRepository::AuthOutcome outcome = repo.authenticate("alice", "another-password");
+
+    EXPECT_FALSE(outcome.ok);
+    EXPECT_EQ(outcome.reason, "username_taken");
+    EXPECT_FALSE(repo.user_exists("alice"));
+}

@@ -1,7 +1,9 @@
 #include "kfc/server/websocket_game_server.hpp"
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include <ixwebsocket/IXConnectionState.h>
 #include <ixwebsocket/IXNetSystem.h>
@@ -9,6 +11,7 @@
 #include <ixwebsocket/IXWebSocketServer.h>
 
 #include "kfc/protocol/file_logger.hpp"
+#include "kfc/server/client_ip.hpp"
 #include "kfc/server/client_session.hpp"
 #include "kfc/server/room_manager.hpp"
 #include "kfc/server/session_registry.hpp"
@@ -17,7 +20,8 @@ namespace kfc::server {
 
 WebSocketGameServer::WebSocketGameServer(int port, RoomManager& rooms, kfc::database::IUserStore& users,
                                          SessionRegistry& sessions, kfc::protocol::FileLogger& logger,
-                                         Metrics* metrics, RateLimiter* auth_limiter, RateLimiter* seat_limiter)
+                                         Metrics* metrics, RateLimiter* auth_limiter, RateLimiter* seat_limiter,
+                                         std::unordered_set<std::string> trusted_proxies)
     : port_(port),
       rooms_(rooms),
       users_(users),
@@ -25,7 +29,8 @@ WebSocketGameServer::WebSocketGameServer(int port, RoomManager& rooms, kfc::data
       logger_(logger),
       metrics_(metrics),
       auth_limiter_(auth_limiter),
-      seat_limiter_(seat_limiter) {
+      seat_limiter_(seat_limiter),
+      trusted_proxies_(std::move(trusted_proxies)) {
     // Windows needs WSAStartup (what this wraps); paired with uninitNetSystem() in the destructor.
     ix::initNetSystem();
     server_ = std::make_unique<ix::WebSocketServer>(port_, "0.0.0.0", kTcpBacklog, kMaxConnections);
@@ -57,11 +62,19 @@ WebSocketGameServer::WebSocketGameServer(int port, RoomManager& rooms, kfc::data
                                                        users_, sessions_, logger_, metrics_, auth_limiter_,
                                                        connection_state->getRemoteIp(), seat_limiter_);
 
-        socket->setOnMessageCallback([session](const ix::WebSocketMessagePtr& msg) {
+        std::string peer_ip = connection_state->getRemoteIp();
+        socket->setOnMessageCallback([this, session, peer_ip](const ix::WebSocketMessagePtr& msg) {
             switch (msg->type) {
-                case ix::WebSocketMessageType::Open:
+                case ix::WebSocketMessageType::Open: {
+                    std::optional<std::string> forwarded_for;
+                    auto header = msg->openInfo.headers.find("X-Forwarded-For");
+                    if (header != msg->openInfo.headers.end()) {
+                        forwarded_for = header->second;
+                    }
+                    session->set_remote_ip(resolve_client_ip(peer_ip, forwarded_for, trusted_proxies_));
                     session->on_open();
                     return;
+                }
                 case ix::WebSocketMessageType::Close:
                     session->on_close();
                     return;

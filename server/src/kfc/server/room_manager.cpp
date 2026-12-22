@@ -216,6 +216,18 @@ std::optional<RoomManager::Seat> RoomManager::create_room(const std::string& use
 
     std::optional<kfc::model::PieceColor> color = match->join(username, rating, std::move(send), std::move(close));
     if (!color.has_value()) {
+        // Unreachable for a fresh room, but must not leak it if that ever changes.
+        {
+            std::lock_guard<std::mutex> guard(rooms_mutex_);
+            named_rooms_.erase(room_key);
+            rooms_.erase(room_id);
+        }
+        {
+            std::lock_guard<std::mutex> guard(scheduler_mutex_);
+            if (scheduler_) {
+                scheduler_->remove(match);
+            }
+        }
         fail(failure_reason, kfc::protocol::join_reasons::kRoomNotActive);
         return std::nullopt;
     }
@@ -316,6 +328,14 @@ std::optional<RoomManager::Seat> RoomManager::join_room(const std::string& name,
 
     std::optional<kfc::model::PieceColor> color = match->join(username, rating, std::move(send), std::move(close));
     if (!color.has_value()) {
+        // Give back the seat and connection reserved above.
+        std::lock_guard<std::mutex> guard(rooms_mutex_);
+        auto it = rooms_.find(room_id);
+        if (it != rooms_.end()) {
+            --it->second.seats_taken;
+            --it->second.connected;
+        }
+        fail(failure_reason, kfc::protocol::join_reasons::kRoomNotActive);
         return std::nullopt;
     }
     logger_.log("RoomManager: '" + username + "' joined room '" + name + "'");

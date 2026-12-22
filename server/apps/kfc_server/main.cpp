@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
         kfc::server::SessionRegistry sessions;
 
         kfc::server::WebSocketGameServer server(port, rooms, users, sessions, logger, &metrics, &auth_limiter,
-                                                 &seat_limiter);
+                                                 &seat_limiter, trusted_proxies);
         if (!server.listen()) {
             std::cerr << "Failed to listen on port " << port << " (see kfc_server.log)\n";
             return 1;

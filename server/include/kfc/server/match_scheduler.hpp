@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <memory>
@@ -13,6 +14,10 @@ namespace kfc::server {
 
 class Match;
 class Metrics;
+
+/// Whole milliseconds since last, advancing last by exactly that much so wake-ups never inflate game time.
+[[nodiscard]] int take_elapsed_ms(std::chrono::steady_clock::time_point& last,
+                                  std::chrono::steady_clock::time_point now);
 
 /// Drives many matches from a fixed pool of worker threads instead of one thread per match.
 /// A given match is only ever ticked by its own worker, so Match::tick's one-at-a-time requirement holds unlocked.

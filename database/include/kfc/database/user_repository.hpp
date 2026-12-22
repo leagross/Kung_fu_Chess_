@@ -67,6 +67,15 @@ public:
     [[nodiscard]] std::vector<GameRecord> history_for(const std::string& username);
 
 private:
+    struct Credentials {
+        std::string password_hash;
+        int rating = 0;
+    };
+
+    // Takes mutex_ itself.
+    [[nodiscard]] std::optional<Credentials> find_credentials(const std::string& username);
+    [[nodiscard]] static AuthOutcome check_password(const Credentials& account, const std::string& password);
+
     // Both assume mutex_ is already held by the caller.
     [[nodiscard]] std::optional<int> read_rating(const std::string& username);
     void write_rating(const std::string& username, int rating);

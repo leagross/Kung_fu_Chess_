@@ -144,7 +144,8 @@ void Match::tick(std::chrono::steady_clock::time_point now, int elapsed_ms) {
             apply(from, message);
         }
 
-        if (should_advance) {
+        // A resign applied above has already decided the game; advancing could declare a second winner.
+        if (should_advance && !game_over_) {
             events = core_.engine().wait(elapsed_ms);
             history_.insert(history_.end(), events.begin(), events.end());
             if (!events.empty()) {
@@ -237,16 +238,17 @@ bool Match::is_over() const {
 }
 
 std::optional<kfc::model::PieceColor> Match::reclaimable_seat_for(const std::string& username) const {
-    std::optional<kfc::model::PieceColor> counting_down = disconnect_watch_.watching();
-    if (!counting_down.has_value() || game_over_) {
+    if (game_over_) {
         return std::nullopt;
     }
 
-    // Only for the person who actually dropped; anyone else is a spectator.
-    if (audience_.username_of(*counting_down) != username) {
-        return std::nullopt;
+    // Only for a person who actually dropped; anyone else is a spectator.
+    for (kfc::model::PieceColor color : {kfc::model::PieceColor::White, kfc::model::PieceColor::Black}) {
+        if (disconnect_watch_.is_watching(color) && audience_.username_of(color) == username) {
+            return color;
+        }
     }
-    return counting_down;
+    return std::nullopt;
 }
 
 bool Match::reconnect(kfc::model::PieceColor color, SendFn send, CloseFn close) {

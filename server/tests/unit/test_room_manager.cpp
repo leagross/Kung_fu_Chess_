@@ -3,6 +3,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -42,23 +43,24 @@ std::function<Board()> two_pawn_factory() {
 class RecordingSink {
 public:
     kfc::server::SendFn as_send_fn() {
-        return [this](const std::string& text) {
-            std::lock_guard<std::mutex> guard(mutex_);
-            messages_.push_back(text);
+        // Captures the state, not this: the tick thread may still send while the test is unwinding.
+        return [state = state_](const std::string& text) {
+            std::lock_guard<std::mutex> guard(state->mutex);
+            state->messages.push_back(text);
         };
     }
 
     std::vector<std::string> snapshot() const {
-        std::lock_guard<std::mutex> guard(mutex_);
-        return messages_;
+        std::lock_guard<std::mutex> guard(state_->mutex);
+        return state_->messages;
     }
 
     bool wait_for(int timeout_ms, const std::function<bool(const ServerMessage&)>& predicate) const {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
         while (std::chrono::steady_clock::now() < deadline) {
             {
-                std::lock_guard<std::mutex> guard(mutex_);
-                for (const std::string& text : messages_) {
+                std::lock_guard<std::mutex> guard(state_->mutex);
+                for (const std::string& text : state_->messages) {
                     std::optional<ServerMessage> decoded = decode_server_message(text);
                     if (decoded.has_value() && predicate(*decoded)) {
                         return true;
@@ -71,8 +73,11 @@ public:
     }
 
 private:
-    mutable std::mutex mutex_;
-    std::vector<std::string> messages_;
+    struct State {
+        std::mutex mutex;
+        std::vector<std::string> messages;
+    };
+    std::shared_ptr<State> state_ = std::make_shared<State>();
 };
 
 bool is_board_update(const ServerMessage& message) {

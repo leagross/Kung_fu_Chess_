@@ -107,7 +107,16 @@ jobs:
       - name: Run the full suite (unit + integration)
         env:
           TSAN_OPTIONS: halt_on_error=1
-        run: ctest --test-dir build-tsan --output-on-failure
+        run: |
+          set -o pipefail
+          ctest --test-dir build-tsan --output-on-failure 2>&1 | tee tsan.log
+
+      # Job logs need a sign-in; annotations do not.
+      - name: Surface failures
+        if: failure()
+        run: |
+          grep -E "\*\*\*|SUMMARY: ThreadSanitizer|\(Failed\)|\(Subprocess|tests passed" tsan.log | sort | uniq -c | head -40 |
+            awk '{printf "%s%%0A", $0}' | sed 's/^/::error title=tsan::/'
 
   # Same suite on the platform every player-facing kfc_gui_app.exe actually
   # ships on (see CMakeLists.txt's third_party/OpenCV_451 branch) -- a Linux-only

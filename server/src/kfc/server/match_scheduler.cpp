@@ -13,11 +13,21 @@ namespace {
 
 constexpr int kTickIntervalMs = 16;  // ~60 Hz
 
-// Clamped so elapsed time is never 0 and never huge (a stall can't dump seconds into one tick).
-constexpr int kMinTickAdvanceMs = 1;
+// Capped so a stall can't dump seconds into one tick.
 constexpr int kMaxTickAdvanceMs = 200;
 
 }  // namespace
+
+int take_elapsed_ms(std::chrono::steady_clock::time_point& last, std::chrono::steady_clock::time_point now) {
+    auto whole = std::chrono::duration_cast<std::chrono::milliseconds>(now - last);
+    if (whole.count() > kMaxTickAdvanceMs) {
+        last = now;
+        return kMaxTickAdvanceMs;
+    }
+    // Only whole milliseconds are consumed; the remainder carries over to the next tick.
+    last += whole;
+    return static_cast<int>(whole.count());
+}
 
 MatchScheduler::MatchScheduler(std::size_t worker_count, Metrics* metrics) : metrics_(metrics) {
     if (worker_count == 0) {
@@ -151,10 +161,7 @@ void MatchScheduler::run(Worker& worker) {
         }
 
         auto now = std::chrono::steady_clock::now();
-        int elapsed_ms =
-            static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now - last_tick_at).count());
-        last_tick_at = now;
-        elapsed_ms = std::clamp(elapsed_ms, kMinTickAdvanceMs, kMaxTickAdvanceMs);
+        int elapsed_ms = take_elapsed_ms(last_tick_at, now);
 
         // Copied out under the lock, then ticked without it: a tick's broadcast can re-enter this scheduler.
         std::vector<std::shared_ptr<Match>> due;

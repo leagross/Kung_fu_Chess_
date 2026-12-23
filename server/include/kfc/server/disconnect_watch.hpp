@@ -4,13 +4,14 @@
 #include <chrono>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 #include "kfc/model/piece.hpp"
 
 namespace kfc::server {
 
 /// Grace period a dropped player gets before forfeiting; reported from a connection thread,
-/// counted down on the tick thread.
+/// counted down on the tick thread. Each colour has its own countdown; whoever dropped first expires first.
 class DisconnectWatch {
 public:
     explicit DisconnectWatch(int grace_ms);
@@ -21,13 +22,14 @@ public:
         std::optional<kfc::model::PieceColor> expired_for;
     };
 
-    /// Ignored if another countdown is already running; the countdown itself opens on the next advance().
+    /// The countdown itself opens on the next advance(). Repeat reports for one colour are ignored.
     void report_disconnect(kfc::model::PieceColor color);
 
     /// Call once per tick with that tick's clock.
     [[nodiscard]] Tick advance(std::chrono::steady_clock::time_point now);
 
-    [[nodiscard]] std::optional<kfc::model::PieceColor> watching() const;
+    /// True once advance() has opened this colour's countdown.
+    [[nodiscard]] bool is_watching(kfc::model::PieceColor color) const;
 
     /// True from the moment a disconnect is reported, not just once advance() opens the countdown.
     [[nodiscard]] bool is_frozen() const { return frozen_.load(std::memory_order_acquire); }
@@ -38,16 +40,19 @@ public:
     void clear();
 
 private:
-    // Mirrors pending_ || watching_; kept atomic so is_frozen() never takes the mutex.
+    struct Drop {
+        kfc::model::PieceColor color;
+        std::optional<std::chrono::steady_clock::time_point> deadline;
+    };
+
+    // Mirrors !drops_.empty(); kept atomic so is_frozen() never takes the mutex.
     std::atomic<bool> frozen_{false};
 
     mutable std::mutex mutex_;
     int grace_ms_;
 
-    std::optional<kfc::model::PieceColor> pending_;
-
-    std::optional<kfc::model::PieceColor> watching_;
-    std::chrono::steady_clock::time_point deadline_;
+    // In the order the players dropped, so the front always expires first.
+    std::vector<Drop> drops_;
     int last_reported_second_ = -1;
 };
 

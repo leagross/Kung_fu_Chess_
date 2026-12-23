@@ -153,3 +153,23 @@ TEST(MatchSchedulerTest, RemoveReturnsWithoutWaitingForAWorker) {
 
     EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 50);
 }
+
+TEST(TakeElapsedMsTest, ManySubMillisecondWakeUpsDoNotAddUpToMoreThanWallTime) {
+    std::chrono::steady_clock::time_point last{};
+    auto now = last;
+    int total = 0;
+    for (int i = 0; i < 100; ++i) {
+        now += std::chrono::microseconds(100);
+        total += kfc::server::take_elapsed_ms(last, now);
+    }
+
+    EXPECT_EQ(total, 10);
+}
+
+TEST(TakeElapsedMsTest, AStallIsCappedAndNotReplayedLater) {
+    std::chrono::steady_clock::time_point last{};
+    auto now = last + std::chrono::seconds(5);
+
+    EXPECT_EQ(kfc::server::take_elapsed_ms(last, now), 200);
+    EXPECT_EQ(kfc::server::take_elapsed_ms(last, now), 0);
+}

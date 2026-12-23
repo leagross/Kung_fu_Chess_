@@ -1,6 +1,8 @@
 #pragma once
 
 #include <memory>
+#include <string>
+#include <unordered_set>
 
 namespace ix {
 class WebSocketServer;
@@ -37,7 +39,8 @@ public:
     /// rooms, users, sessions and logger must outlive this server. Does not bind the port -- call listen().
     WebSocketGameServer(int port, RoomManager& rooms, kfc::database::IUserStore& users,
                         SessionRegistry& sessions, kfc::protocol::FileLogger& logger, Metrics* metrics = nullptr,
-                        RateLimiter* auth_limiter = nullptr, RateLimiter* seat_limiter = nullptr);
+                        RateLimiter* auth_limiter = nullptr, RateLimiter* seat_limiter = nullptr,
+                        std::unordered_set<std::string> trusted_proxies = {});
     ~WebSocketGameServer();
 
     WebSocketGameServer(const WebSocketGameServer&) = delete;
@@ -59,6 +62,7 @@ private:
     Metrics* metrics_;
     RateLimiter* auth_limiter_;
     RateLimiter* seat_limiter_;
+    std::unordered_set<std::string> trusted_proxies_;
     std::unique_ptr<ix::WebSocketServer> server_;
 };
 

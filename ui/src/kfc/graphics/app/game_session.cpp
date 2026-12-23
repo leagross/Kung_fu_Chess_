@@ -89,6 +89,9 @@ std::string GameSession::join_failure_message() const {
             return "Wrong password for '" + username_ +
                    "'. That account already exists on this server -- use its password, or pick another username.";
         }
+        if (why == "username_taken") {
+            return "'" + username_ + "' differs only in letter case from an existing account. Pick another username.";
+        }
         return "Login failed for '" + username_ + "' (" + why + ").";
     }
 

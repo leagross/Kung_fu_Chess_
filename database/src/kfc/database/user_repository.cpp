@@ -40,6 +40,13 @@ bool is_valid_new_password(const std::string& password) {
     return password.size() >= kMinLength && password.size() <= kMaxLength;
 }
 
+// Computed once from an arbitrary fixed password; verify_login() checks against this for any
+// username that doesn't exist, so that branch pays the same Argon2 cost a real verify would.
+const std::string& dummy_hash_for_timing_parity() {
+    static const std::string hash = password_hash::hash_password("kfc-timing-parity-dummy");
+    return hash;
+}
+
 }  // namespace
 
 UserRepository::UserRepository(const std::string& db_path)
@@ -70,19 +77,27 @@ UserRepository::UserRepository(const std::string& db_path)
 
 UserRepository::~UserRepository() = default;
 
-UserRepository::AuthOutcome UserRepository::authenticate(const std::string& username, const std::string& password) {
+std::optional<UserRepository::Credentials> UserRepository::find_credentials(const std::string& username) {
     std::lock_guard<std::mutex> guard(mutex_);
     SQLite::Statement lookup(*db_, "SELECT password_hash, rating FROM users WHERE username = ?");
     lookup.bind(1, username);
+    if (!lookup.executeStep()) {
+        return std::nullopt;
+    }
+    return Credentials{lookup.getColumn(0).getString(), lookup.getColumn(1).getInt()};
+}
 
-    if (lookup.executeStep()) {
-        std::string stored = lookup.getColumn(0).getString();
-        int rating = lookup.getColumn(1).getInt();
+// Argon2 runs outside mutex_ throughout, so a burst of logins can't stall /health or game results.
+UserRepository::AuthOutcome UserRepository::check_password(const Credentials& account, const std::string& password) {
+    if (!password_hash::verify_password(password, account.password_hash)) {
+        return AuthOutcome{false, "wrong_password", 0, false};
+    }
+    return AuthOutcome{true, "", account.rating, false};
+}
 
-        if (!password_hash::verify_password(password, stored)) {
-            return AuthOutcome{false, "wrong_password", 0, false};
-        }
-        return AuthOutcome{true, "", rating, false};
+UserRepository::AuthOutcome UserRepository::authenticate(const std::string& username, const std::string& password) {
+    if (std::optional<Credentials> account = find_credentials(username)) {
+        return check_password(*account, password);
     }
 
     // New username -> register it once it and the password clear the new-account rules.
@@ -92,15 +107,39 @@ UserRepository::AuthOutcome UserRepository::authenticate(const std::string& user
     if (!is_valid_new_password(password)) {
         return AuthOutcome{false, "weak_password", 0, false};
     }
+    const std::string hash = password_hash::hash_password(password);
 
-    // salt column left empty: Argon2 carries its own salt inside the encoded string.
-    SQLite::Statement insert(*db_, "INSERT INTO users (username, salt, password_hash, rating) VALUES (?, ?, ?, ?)");
-    insert.bind(1, username);
-    insert.bind(2, "");
-    insert.bind(3, password_hash::hash_password(password));
-    insert.bind(4, kStartingRating);
-    insert.exec();
-    return AuthOutcome{true, "", kStartingRating, true};
+    {
+        std::lock_guard<std::mutex> guard(mutex_);
+        // NOCASE: "alice" must not be able to pose as an existing "Alice".
+        SQLite::Statement taken(*db_, "SELECT 1 FROM users WHERE username = ? COLLATE NOCASE LIMIT 1");
+        taken.bind(1, username);
+        if (!taken.executeStep()) {
+            // salt column left empty: Argon2 carries its own salt inside the encoded string.
+            SQLite::Statement insert(*db_,
+                                     "INSERT INTO users (username, salt, password_hash, rating) VALUES (?, ?, ?, ?)");
+            insert.bind(1, username);
+            insert.bind(2, "");
+            insert.bind(3, hash);
+            insert.bind(4, kStartingRating);
+            insert.exec();
+            return AuthOutcome{true, "", kStartingRating, true};
+        }
+    }
+
+    // Either another thread registered this exact name meanwhile, or only the letter case differs.
+    if (std::optional<Credentials> account = find_credentials(username)) {
+        return check_password(*account, password);
+    }
+    return AuthOutcome{false, "username_taken", 0, false};
+}
+
+UserRepository::AuthOutcome UserRepository::verify_login(const std::string& username, const std::string& password) {
+    if (std::optional<Credentials> account = find_credentials(username)) {
+        return check_password(*account, password);
+    }
+    password_hash::verify_password(password, dummy_hash_for_timing_parity());
+    return AuthOutcome{false, "no_such_user", 0, false};
 }
 
 std::optional<int> UserRepository::read_rating(const std::string& username) {
@@ -197,7 +236,7 @@ std::vector<GameRecord> UserRepository::history_for(const std::string& username)
                             "SELECT id, white_username, black_username, winner_username, end_reason, "
                             "started_at, ended_at FROM games "
                             "WHERE white_username = ? OR black_username = ? "
-                            "ORDER BY ended_at DESC");
+                            "ORDER BY ended_at DESC, id DESC");
     query.bind(1, username);
     query.bind(2, username);
 

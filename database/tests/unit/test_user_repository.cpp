@@ -99,6 +99,36 @@ TEST(UserRepositoryTest, UsernameAndPasswordRulesDoNotApplyToAnExistingAccounts)
                                                    "not a rejected registration";
 }
 
+TEST(UserRepositoryTest, VerifyLoginWithTheRightPasswordSucceeds) {
+    UserRepository repo(fresh_db_path());
+    repo.authenticate("alice", "hunter2");
+
+    UserRepository::AuthOutcome outcome = repo.verify_login("alice", "hunter2");
+
+    EXPECT_TRUE(outcome.ok);
+    EXPECT_EQ(outcome.rating, kStartingRating);
+}
+
+TEST(UserRepositoryTest, VerifyLoginWithTheWrongPasswordFailsWithoutTouchingTheAccount) {
+    UserRepository repo(fresh_db_path());
+    repo.authenticate("alice", "hunter2");
+
+    UserRepository::AuthOutcome outcome = repo.verify_login("alice", "wrong");
+
+    EXPECT_FALSE(outcome.ok);
+    EXPECT_EQ(outcome.reason, "wrong_password");
+}
+
+TEST(UserRepositoryTest, VerifyLoginForAnUnknownUsernameFailsAndNeverRegistersThem) {
+    UserRepository repo(fresh_db_path());
+
+    UserRepository::AuthOutcome outcome = repo.verify_login("ghost", "whatever");
+
+    EXPECT_FALSE(outcome.ok);
+    EXPECT_FALSE(outcome.newly_registered);
+    EXPECT_FALSE(repo.user_exists("ghost")) << "verify_login must never create an account, unlike authenticate()";
+}
+
 // http_api.cpp's handle_register used to be user_exists() followed by a
 // separate authenticate() call -- two locked operations with a window between
 // them where two concurrent registrations of the same brand-new username
@@ -282,4 +312,15 @@ TEST(UserRepositoryTest, RecordGameShowsUpForBothPlayersNewestFirst) {
     std::vector<kfc::database::GameRecord> bob_games = repo.history_for("bob");
     ASSERT_EQ(bob_games.size(), 1u);
     EXPECT_EQ(bob_games[0].white_username, "alice");
+}
+
+TEST(UserRepositoryTest, AUsernameDifferingOnlyInCaseCannotBeRegistered) {
+    UserRepository repo(fresh_db_path());
+    repo.authenticate("Alice", "hunter2");
+
+    UserRepository::AuthOutcome outcome = repo.authenticate("alice", "another-password");
+
+    EXPECT_FALSE(outcome.ok);
+    EXPECT_EQ(outcome.reason, "username_taken");
+    EXPECT_FALSE(repo.user_exists("alice"));
 }

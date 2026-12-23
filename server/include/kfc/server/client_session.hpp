@@ -3,6 +3,7 @@
 #include <chrono>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "kfc/protocol/messages.hpp"
 #include "kfc/server/connection_callbacks.hpp"
@@ -37,6 +38,9 @@ public:
                   RateLimiter* seat_limiter = nullptr);
 
     void on_open();
+
+    /// Replaces the TCP peer address once the upgrade headers reveal the real client behind a trusted proxy.
+    void set_remote_ip(std::string remote_ip) { remote_ip_ = std::move(remote_ip); }
 
     /// Forfeits the game if this client held a seat.
     void on_close();

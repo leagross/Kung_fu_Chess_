@@ -40,6 +40,11 @@ public:
     /// Registers username on first sight, else verifies against the stored hash.
     [[nodiscard]] AuthOutcome authenticate(const std::string& username, const std::string& password) override;
 
+    /// Login-only: unlike authenticate(), never creates an account. Runs a real Argon2 verify against
+    /// a fixed dummy hash even for an unknown username, so "no such user" and "wrong password" cost the
+    /// same wall-clock time -- otherwise the two are distinguishable by timing.
+    [[nodiscard]] AuthOutcome verify_login(const std::string& username, const std::string& password);
+
     [[nodiscard]] std::optional<int> rating_of(const std::string& username) override;
 
     /// Overwrites the rating directly; use rerate/rerate_pair instead if the new value depends on the old one.
@@ -62,6 +67,15 @@ public:
     [[nodiscard]] std::vector<GameRecord> history_for(const std::string& username);
 
 private:
+    struct Credentials {
+        std::string password_hash;
+        int rating = 0;
+    };
+
+    // Takes mutex_ itself.
+    [[nodiscard]] std::optional<Credentials> find_credentials(const std::string& username);
+    [[nodiscard]] static AuthOutcome check_password(const Credentials& account, const std::string& password);
+
     // Both assume mutex_ is already held by the caller.
     [[nodiscard]] std::optional<int> read_rating(const std::string& username);
     void write_rating(const std::string& username, int rating);

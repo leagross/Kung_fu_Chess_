@@ -1,35 +1,38 @@
 #include "kfc/server/disconnect_watch.hpp"
 
+#include <algorithm>
+
 namespace kfc::server {
 
 DisconnectWatch::DisconnectWatch(int grace_ms) : grace_ms_(grace_ms) {}
 
 void DisconnectWatch::report_disconnect(kfc::model::PieceColor color) {
     std::lock_guard<std::mutex> guard(mutex_);
-    pending_ = color;
+    if (std::none_of(drops_.begin(), drops_.end(), [color](const Drop& d) { return d.color == color; })) {
+        drops_.push_back(Drop{color, std::nullopt});
+    }
     frozen_.store(true, std::memory_order_release);
 }
 
 DisconnectWatch::Tick DisconnectWatch::advance(std::chrono::steady_clock::time_point now) {
     std::lock_guard<std::mutex> guard(mutex_);
 
-    // Turn a freshly reported drop into a live countdown; a second drop while one runs is ignored.
-    if (pending_.has_value() && !watching_.has_value()) {
-        watching_ = pending_;
-        deadline_ = now + std::chrono::milliseconds(grace_ms_);
-        last_reported_second_ = -1;
+    for (Drop& drop : drops_) {
+        if (!drop.deadline.has_value()) {
+            drop.deadline = now + std::chrono::milliseconds(grace_ms_);
+        }
     }
-    pending_.reset();
-
-    if (!watching_.has_value()) {
+    if (drops_.empty()) {
         return {};
     }
 
-    int remaining_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline_ - now).count());
+    const Drop& first = drops_.front();
+    int remaining_ms =
+        static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(*first.deadline - now).count());
     if (remaining_ms <= 0) {
         Tick tick;
-        tick.expired_for = watching_;
-        watching_.reset();  // stop watching before handing the expiry over
+        tick.expired_for = first.color;
+        drops_.clear();  // the match is decided; nobody else's countdown matters
         frozen_.store(false, std::memory_order_release);
         return tick;
     }
@@ -46,26 +49,26 @@ DisconnectWatch::Tick DisconnectWatch::advance(std::chrono::steady_clock::time_p
     return tick;
 }
 
-std::optional<kfc::model::PieceColor> DisconnectWatch::watching() const {
+bool DisconnectWatch::is_watching(kfc::model::PieceColor color) const {
     std::lock_guard<std::mutex> guard(mutex_);
-    return watching_;
+    return std::any_of(drops_.begin(), drops_.end(),
+                       [color](const Drop& d) { return d.color == color && d.deadline.has_value(); });
 }
 
 bool DisconnectWatch::cancel(kfc::model::PieceColor color) {
     std::lock_guard<std::mutex> guard(mutex_);
-    if (!watching_.has_value() || *watching_ != color) {
+    if (std::erase_if(drops_, [color](const Drop& d) { return d.color == color; }) == 0) {
         return false;  // already expired, or never this colour's countdown
     }
-    watching_.reset();
-    pending_.reset();
-    frozen_.store(false, std::memory_order_release);
+    last_reported_second_ = -1;  // re-announce whoever is still missing
+    frozen_.store(!drops_.empty(), std::memory_order_release);
     return true;
 }
 
 void DisconnectWatch::clear() {
     std::lock_guard<std::mutex> guard(mutex_);
-    watching_.reset();
-    pending_.reset();
+    drops_.clear();
+    last_reported_second_ = -1;
     frozen_.store(false, std::memory_order_release);
 }
 

@@ -1,0 +1,60 @@
+# Fly.io deploy config for kfc_server. Builds straight from the repo's own
+# Dockerfile (Release build, no OpenCV, runs as non-root "kfc").
+#
+# Two ports from the same container, same as compose.yaml:
+#   8080 -> WebSocket game protocol, exposed on the app's standard 443 (wss://)
+#   8081 -> HTTP register/login/history + /health + /metrics, exposed on 8443
+#
+# /data is where kfc_server writes kfc_users.db and kfc_server.log -- it must
+# sit on the persistent volume below or every deploy wipes accounts/ratings.
+
+app = "kfc-server"
+primary_region = "iad"
+
+[build]
+
+[mounts]
+  source = "kfc_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+# WebSocket game protocol -- wss://kfc-server.fly.dev (no port needed, 443)
+[[services]]
+  internal_port = 8080
+  protocol = "tcp"
+  processes = ["app"]
+
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+
+  [[services.tcp_checks]]
+    interval = "15s"
+    timeout = "2s"
+    grace_period = "10s"
+
+# HTTP API (register/login/history, /health, /metrics) -- https://kfc-server.fly.dev:8443
+[[services]]
+  internal_port = 8081
+  protocol = "tcp"
+  processes = ["app"]
+
+  [[services.ports]]
+    port = 8081
+    handlers = ["http"]
+  [[services.ports]]
+    port = 8443
+    handlers = ["tls", "http"]
+
+  [[services.http_checks]]
+    interval = "15s"
+    timeout = "2s"
+    grace_period = "10s"
+    method = "get"
+    path = "/health"
